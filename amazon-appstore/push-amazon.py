@@ -290,7 +290,17 @@ VIDEO_DIR = os.environ.get(
     "AMAZON_VIDEO_DIR",
     os.path.join(os.getcwd(), "store-listings", "assets", "video"),
 )
-VIDEO_FILE = os.environ.get("AMAZON_VIDEO_FILE", "clocks-in-motion-amazon-appstore-draft.mp4")
+
+def _default_video_file() -> str:
+    """The one video in VIDEO_DIR named for Amazon, so any app's file works."""
+    try:
+        names = [n for n in os.listdir(VIDEO_DIR) if "amazon" in n.lower() and n.lower().endswith(".mp4")]
+    except OSError:
+        names = []
+    return names[0] if len(names) == 1 else "amazon-appstore.mp4"
+
+
+VIDEO_FILE = os.environ.get("AMAZON_VIDEO_FILE") or _default_video_file()
 
 _RETRY_STATUS = {429, 500, 502, 503, 504}
 

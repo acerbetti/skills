@@ -8,7 +8,7 @@ Usage:
   python3 push-metadata.py ios [locale]                         # platform text + shared app info
   python3 push-metadata.py tvos [locale] --screenshots          # + screenshots
   python3 push-metadata.py all                                  # all platforms + locales
-  python3 push-metadata.py appinfo [locale]                     # shared subtitle + privacy only
+  python3 push-metadata.py appinfo [locale]                     # shared name, subtitle and privacy only
   python3 push-metadata.py screenshots tvos [locale]            # screenshots only (replace)
   python3 push-metadata.py screenshots all                      # screenshots, all platforms
   python3 push-metadata.py previews <platform|all> [locale]     # app-preview videos (replace)
@@ -41,7 +41,6 @@ import requests
 # Config
 # ---------------------------------------------------------------------------
 
-BUNDLE_ID = "com.caplaz.clock"
 ASC_BASE  = "https://api.appstoreconnect.apple.com/v1"
 
 # Resolve metadata dir from CWD so the script works when run from any project root.
@@ -193,7 +192,7 @@ def _discover_locales() -> dict:
         i18n_dir = os.path.join(meta_dir, "i18n")
         if os.path.isdir(i18n_dir):
             for name in os.listdir(i18n_dir):
-                if name.endswith(".md"):
+                if name.endswith(".md") and not name.startswith(("_", ".")):
                     found.add(name[:-3])
 
     # 3: screenshot folders (the directory part of SCREENSHOT_TEMPLATE)
@@ -203,7 +202,7 @@ def _discover_locales() -> dict:
         shots_root = ""
     if shots_root and os.path.isdir(shots_root):
         for name in os.listdir(shots_root):
-            if os.path.isdir(os.path.join(shots_root, name)):
+            if not name.startswith(("_", ".")) and os.path.isdir(os.path.join(shots_root, name)):
                 found.add(name)
 
     if not found:
@@ -227,13 +226,28 @@ PLATFORM_CFG = {
 }
 
 # Localized screenshots live in per-locale folders (captions are baked into the
-# image by add-captions.py, so each language needs its own files). This is the
-# single source of truth — generated app screenshots stay with the app project,
-# not duplicated under store-listings. The {locale} placeholder uses the LOCAL
-# codes (en, de, fr, es-ES, it, ja, ko, pt-BR, zh-Hans). Override with ASC_SCREENSHOT_TEMPLATE.
-SCREENSHOT_TEMPLATE = os.environ.get(
-    "ASC_SCREENSHOT_TEMPLATE",
-    os.path.join(os.getcwd(), "apple-native", "screenshots", "captioned", "{locale}"),
+# image, so each language needs its own files). The {locale} placeholder uses the
+# LOCAL codes (en, de, fr, es-ES, it, ja, ko, pt-BR, zh-Hans). Override with
+# ASC_SCREENSHOT_TEMPLATE; otherwise the first of these layouts that exists wins.
+def _first_layout(*parts_list) -> str:
+    paths = [os.path.join(os.getcwd(), *parts) for parts in parts_list]
+    for path in paths[:-1]:
+        if os.path.isdir(path.split("{locale}")[0]):
+            return path
+    # The last layout is a fallback: take it only if it really is one folder per
+    # language, not (say) one per platform.
+    root = paths[-1].split("{locale}")[0]
+    has_languages = (
+        "{locale}" not in paths[-1]
+        or os.path.isdir(os.path.join(root, "en"))
+        or not os.path.isdir(root)
+    )
+    return paths[-1] if has_languages else paths[0]
+
+
+SCREENSHOT_TEMPLATE = os.environ.get("ASC_SCREENSHOT_TEMPLATE") or _first_layout(
+    ("apple-native", "screenshots", "captioned", "{locale}"),
+    ("store-listings", "apple-app-store", "screenshots", "{locale}"),
 )
 
 # Platform arg → list of (ASC screenshotDisplayType, filename glob).
@@ -256,10 +270,13 @@ _SCREENSHOT_GLOBS_DEFAULT = {
 }
 
 
-def _load_screenshot_cfg() -> dict:
-    """Screenshot globs, with optional per-project override via ASC_SCREENSHOT_GLOBS."""
-    cfg = {k: list(v) for k, v in _SCREENSHOT_GLOBS_DEFAULT.items()}
-    raw = os.environ.get("ASC_SCREENSHOT_GLOBS", "").strip()
+def _load_globs(env_var: str, defaults: dict) -> dict:
+    """Per-platform (type, glob) pairs, with an optional per-project override.
+
+    The override reads 'ios=TYPE:glob,TYPE:glob;tvos=TYPE:glob'.
+    """
+    cfg = {k: list(v) for k, v in defaults.items()}
+    raw = os.environ.get(env_var, "").strip()
     if not raw:
         return cfg
     for platform_entry in raw.split(";"):
@@ -271,30 +288,47 @@ def _load_screenshot_cfg() -> dict:
         for spec in specs.split(","):
             if ":" not in spec:
                 continue
-            display_type, _, glob = spec.partition(":")
-            pairs.append((display_type.strip(), glob.strip()))
+            kind, _, pattern = spec.partition(":")
+            pairs.append((kind.strip(), pattern.strip()))
         if pairs:
             cfg[platform] = pairs
     return cfg
 
 
-SCREENSHOT_CFG = _load_screenshot_cfg()
+SCREENSHOT_CFG = _load_globs("ASC_SCREENSHOT_GLOBS", _SCREENSHOT_GLOBS_DEFAULT)
 
-# App-preview videos. Unlike screenshots these are locale-AGNOSTIC (no captions in
-# them), so ONE file per device is uploaded to EVERY locale, from a shared folder.
+# App-preview videos. They are matched by device name, so any app's files work.
+# Put them in one shared folder, or in per-locale folders ({locale}; a locale
+# without videos gets the English ones). Override the folder with ASC_VIDEO_DIR
+# and the filenames with ASC_PREVIEW_GLOBS (same syntax as ASC_SCREENSHOT_GLOBS).
+# Up to three files per device are uploaded, in filename order.
 # NB: appPreviewSets.previewType has NO "APP_" prefix (unlike screenshotDisplayType).
-VIDEO_DIR = os.environ.get(
-    "ASC_VIDEO_DIR",
-    os.path.join(os.getcwd(), "store-listings", "assets", "video"),
+VIDEO_DIR = os.environ.get("ASC_VIDEO_DIR") or _first_layout(
+    ("store-listings", "apple-app-store", "previews", "{locale}"),
+    ("store-listings", "assets", "video"),
 )
-PREVIEW_CFG = {
+PREVIEW_CFG = _load_globs("ASC_PREVIEW_GLOBS", {
     "ios": [
-        ("IPHONE_67",         "clocks-in-motion-apple-iphone-draft.mp4"),  # 886×1920
-        ("IPAD_PRO_3GEN_129", "clocks-in-motion-apple-ipad-draft.mp4"),    # 1200×1600
+        ("IPHONE_67",         "*iphone*"),   # 886×1920
+        ("IPAD_PRO_3GEN_129", "*ipad*"),     # 1200×1600
     ],
-    "macos": [("DESKTOP",  "clocks-in-motion-apple-macos.mp4")],           # 1920×1080
-    "tvos":  [("APPLE_TV", "clocks-in-motion-apple-tvos-draft.mp4")],      # 1920×1080
-}
+    "macos": [("DESKTOP",  "*macos*")],      # 1920×1080
+    "tvos":  [("APPLE_TV", "*tvos*")],       # 1920×1080
+})
+# Poster frame as HH:MM:SS:FF. Unset leaves Apple's default.
+PREVIEW_FRAME = os.environ.get("ASC_PREVIEW_FRAME", "").strip()
+
+
+def _preview_files(locale: str, pattern: str) -> list:
+    for candidate in (locale, "en"):
+        folder = VIDEO_DIR.format(locale=candidate)
+        files = sorted(
+            f for f in glob.glob(os.path.join(folder, pattern))
+            if f.lower().endswith((".mp4", ".mov", ".m4v"))
+        )
+        if files:
+            return files
+    return []
 
 # Per-locale fields in AppStoreVersionLocalization (from the platform section)
 VERSION_LOC_FIELDS = {
@@ -313,6 +347,7 @@ GLOBAL_URL_FIELDS    = {"Support URL":   "supportUrl"}
 
 # Fields in AppInfoLocalization (shared across platforms; read from '## Common')
 INFO_LOC_FIELDS = {
+    "Name":                "name",
     "Subtitle":            "subtitle",
     "Privacy Policy Text": "privacyPolicyText",
 }
@@ -636,6 +671,12 @@ def check_auth() -> None:
         n = sum(len(_screenshot_files(loc, pattern)) for loc in LOCALE_MAP)
         print(f"  · {display_type}: {n} file(s) match '{pattern}' across all locales")
 
+    for platform_key, pairs in PREVIEW_CFG.items():
+        for preview_type, pattern in pairs:
+            names = sorted({os.path.basename(f) for loc in LOCALE_MAP for f in _preview_files(loc, pattern)})
+            if names:
+                print(f"  · {platform_key} {preview_type} preview: {', '.join(names)}")
+
     print("\n✓ Auth check passed. You're ready to push metadata.")
 
 
@@ -814,9 +855,38 @@ def _upload_preview(set_id: str, path: str) -> str:
     })
     return pid
 
+def _set_poster_frames(preview_ids: list) -> None:
+    """Apple takes a poster frame only after it has processed the video."""
+    pending = list(preview_ids)
+    print(f"  Waiting for Apple to process {len(pending)} video(s) before setting the poster frame"
+          " (can take several minutes)…", flush=True)
+    for attempt in range(80):
+        if attempt and attempt % 4 == 0:
+            print(f"    still processing after {attempt // 4} min", flush=True)
+        for pid in list(pending):
+            attributes = _get(f"/appPreviews/{pid}")["data"]["attributes"]
+            # The asset reads COMPLETE while the video is still processing, and a
+            # poster frame set that early fails or is overwritten.
+            delivery = attributes.get("videoDeliveryState") or attributes.get("assetDeliveryState") or {}
+            if delivery.get("state") == "FAILED":
+                print(f"  ✗ Apple rejected a video: {delivery}")
+                pending.remove(pid)
+            elif delivery.get("state") == "COMPLETE":
+                _patch(f"/appPreviews/{pid}", {"data": {
+                    "type": "appPreviews",
+                    "id": pid,
+                    "attributes": {"previewFrameTimeCode": PREVIEW_FRAME},
+                }})
+                pending.remove(pid)
+                print(f"  ✓ poster frame {PREVIEW_FRAME}")
+        if not pending:
+            return
+        time.sleep(15)
+    print(f"  ⚠ {len(pending)} video(s) still processing; run again to set the poster frame.")
+
+
 def sync_previews(platform_key: str, locale_filter: str | None) -> None:
-    """Replace app-preview videos for a platform across all (or one) locale(s).
-    The SAME captionless file is uploaded to every locale."""
+    """Replace app-preview videos for a platform across all (or one) locale(s)."""
     cfg = PREVIEW_CFG.get(platform_key, [])
     if not cfg:
         print(f"  (no preview config for {platform_key}) — skip")
@@ -828,23 +898,30 @@ def sync_previews(platform_key: str, locale_filter: str | None) -> None:
     print(f"\n=== App previews: {platform_key.upper()} ===")
     version_id   = _get_editable_version(app_id, platform)
     version_locs = _get_version_localizations(version_id)
+    uploaded = []
 
     for locale in locales:
         asc_locale = LOCALE_MAP[locale]
-        loc_id = version_locs.get(asc_locale)
-        if not loc_id:
-            loc_id = _create_version_localization(version_id, asc_locale)
-            version_locs[asc_locale] = loc_id
-            print(f"  [{asc_locale}] + created version localization")
-        for preview_type, filename in cfg:
-            path = os.path.join(VIDEO_DIR, filename)
-            if not os.path.exists(path):
-                print(f"  [{asc_locale}] {preview_type}: missing {filename} — skip")
+        for preview_type, pattern in cfg:
+            files = _preview_files(locale, pattern)
+            if not files:
+                print(f"  [{asc_locale}] {preview_type}: no video matches {pattern} — skip")
                 continue
+            if len(files) > 3:
+                sys.exit(f"✗ {len(files)} videos match {pattern}; Apple allows 3. Narrow ASC_PREVIEW_GLOBS.")
+            loc_id = version_locs.get(asc_locale)
+            if not loc_id:
+                loc_id = _create_version_localization(version_id, asc_locale)
+                version_locs[asc_locale] = loc_id
+                print(f"  [{asc_locale}] + created version localization")
             set_id  = _get_or_create_preview_set(loc_id, preview_type)
             removed = _clear_preview_set(set_id)
-            pid     = _upload_preview(set_id, path)
-            print(f"  [{asc_locale}] {preview_type}: replaced {removed} → uploaded {filename}")
+            uploaded += [_upload_preview(set_id, path) for path in files]
+            names = ", ".join(os.path.basename(path) for path in files)
+            print(f"  [{asc_locale}] {preview_type}: replaced {removed} → uploaded {names}")
+
+    if PREVIEW_FRAME and uploaded:
+        _set_poster_frames(uploaded)
 
 
 # ---------------------------------------------------------------------------
@@ -918,7 +995,7 @@ def push_platform(platform_key: str, locale_filter: str | None) -> None:
 
 
 def push_app_info(locale_filter: str | None) -> None:
-    """Push shared subtitle + privacy-policy text from each file's Common section.
+    """Push shared name, subtitle and privacy-policy text from each file's Common section.
 
     These live in the app-wide AppInfo (one per app, not per platform), so this
     runs once — not per platform — and reads from '## Common', not a platform section.
@@ -926,7 +1003,7 @@ def push_app_info(locale_filter: str | None) -> None:
     app_id = os.environ["ASC_APP_ID"]
     locales = [locale_filter] if locale_filter else list(LOCALE_MAP.keys())
 
-    print(f"\n=== Shared app info (subtitle, privacy) ===")
+    print(f"\n=== Shared app info (name, subtitle, privacy) ===")
 
     try:
         app_info_id = _get_app_info_id(app_id)
@@ -962,7 +1039,7 @@ def push_app_info(locale_filter: str | None) -> None:
             })
             print(f"  [{asc_locale}] ✓ {', '.join(info_attrs)}")
         else:
-            print(f"  [{asc_locale}] ⚠ no subtitle/privacy found in Common section")
+            print(f"  [{asc_locale}] ⚠ no name, subtitle or privacy found in Common section")
 
 
 # ---------------------------------------------------------------------------
@@ -1030,7 +1107,7 @@ def main():
         return
 
     # `screenshots <platform> [locale]` — replace screenshots only.
-    # `appinfo [locale]`                 — push shared subtitle + privacy only.
+    # `appinfo [locale]`                 — push shared name, subtitle and privacy only.
     # `<platform> [locale]`              — push platform text + shared app info.
     # `<platform> [locale] --screenshots` / `--with-screenshots` — also screenshots.
     mode = "text"

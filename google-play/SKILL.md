@@ -14,6 +14,12 @@ the `androidpublisher` v3 API.
 - Script:  `~/.claude/skills/google-play/push-play.py`
 - Wrapper: `~/.claude/skills/google-play/push-play.sh` (runs it in the skill venv)
 
+**Nothing here is specific to one app.** The package comes from `PLAY_PACKAGE_NAME`, else
+the single `applicationId` in the project's Gradle files; there is no default, and the
+script prints the package it will use. Screenshots come from
+`android-native/screenshots/captioned/<locale>/`, else
+`store-listings/google-play/screenshots/<locale>/`. Run from the project root.
+
 **The locale set is discovered from the project, not hardcoded.** Add a language by
 adding `i18n/<locale>.md` and a screenshot folder — no code change needed. See
 "Locale mapping" below.
@@ -49,7 +55,7 @@ binary. See the sister skill `app-store-connect` for Apple.
    app, download its **JSON** key, save it outside any repo (e.g.
    `~/.secrets/play-service-account.json`). In **Play Console → Users and
    permissions**, grant it **“Edit store listing, pricing & distribution”** for
-   `com.caplaz.clock`. (The CI publisher account may only have release permission —
+   that app's package. (The CI publisher account may only have release permission —
    listing edits need this extra grant.)
 
 3. **Point at the key** (in `.env.asc` alongside the Apple vars, or your shell):
@@ -60,7 +66,7 @@ binary. See the sister skill `app-store-connect` for Apple.
 
 4. **Verify:**
    ```bash
-   cd /Users/ace/Projects/mobile/clocks-in-motion
+   cd <project root>
    source .env.asc && ~/.claude/skills/google-play/push-play.sh --check
    ```
    Confirms the key is valid, the service account can open an edit, and lists the
@@ -71,7 +77,7 @@ binary. See the sister skill `app-store-connect` for Apple.
 ## Usage
 
 ```bash
-cd /Users/ace/Projects/mobile/clocks-in-motion
+cd <project root>
 source .env.asc
 SH=~/.claude/skills/google-play/push-play.sh
 

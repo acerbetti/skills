@@ -8,10 +8,11 @@ description: Use when pushing App Store metadata, descriptions, keywords, promot
 ## Overview
 
 Pushes localized metadata (from `store-listings/apple-app-store/`) and localized
-screenshots (from `apple-native/screenshots/captioned/<locale>/`) to App Store
+screenshots (from the project's per-locale screenshot folders) to App Store
 Connect via the REST API. Covers iOS, macOS, and tvOS.
 
-**The locale set is discovered from the project, not hardcoded.** Add a language by
+**The locale set is discovered from the project, not hardcoded** (names starting with
+`_` or `.` are ignored). Add a language by
 adding `i18n/<locale>.md` and a screenshot folder — no code change needed. See
 "Adding a language" below.
 
@@ -50,7 +51,7 @@ prints the exact commands to create it.
 5. Save it outside any repo, e.g. `~/.secrets/AuthKey_<KEYID>.p8`
 6. Note the **Key ID** (10 chars, next to the key) and **Issuer ID** (UUID at top)
 
-The `.p8` filename should contain the Key ID, e.g. `AuthKey_TS9Y7X775S.p8`.
+The `.p8` filename should contain the Key ID, e.g. `AuthKey_ABC123DEFG.p8`.
 
 ---
 
@@ -60,7 +61,7 @@ iOS, macOS, and tvOS are **not separate apps** — they are platforms under a si
 app record with **one** numeric App ID. Open the app in ASC and read it from the URL:
 
 ```
-https://appstoreconnect.apple.com/apps/1493995311/appstore/...
+https://appstoreconnect.apple.com/apps/1234567890/appstore/...
                                        ^^^^^^^^^^
                                        ASC_APP_ID  (same for iOS/macOS/tvOS)
 ```
@@ -77,18 +78,25 @@ is. So `.env.asc` is committed; `*.p8` is gitignored.
 
 ```bash
 # .env.asc  (project root)
-export ASC_KEY_ID="TS9Y7X775S"
-export ASC_ISSUER_ID="69a6de88-dbcb-47e3-e053-5b8c7c11a4d1"
-export ASC_PRIVATE_KEY_PATH="$HOME/.secrets/AuthKey_TS9Y7X775S.p8"
-export ASC_APP_ID="1493995311"
+export ASC_KEY_ID="ABC123DEFG"
+export ASC_ISSUER_ID="00000000-0000-0000-0000-000000000000"
+export ASC_PRIVATE_KEY_PATH="$HOME/.secrets/AuthKey_ABC123DEFG.p8"
+export ASC_APP_ID="1234567890"
 ```
 
 Source it before every run: `source .env.asc && …` (examples below do this).
 
 ### Step 4b — Point the skill at the project's layout (optional)
 
-The defaults assume `store-listings/apple-app-store/` and
-`apple-native/screenshots/captioned/`. Override if the project differs:
+Nothing here is specific to one app. The defaults are:
+
+- metadata in `store-listings/apple-app-store/`
+- screenshots in `apple-native/screenshots/captioned/<locale>/`, else
+  `store-listings/apple-app-store/screenshots/<locale>/`
+- preview videos in `store-listings/apple-app-store/previews/<locale>/`, else
+  `store-listings/assets/video/`
+
+Override if the project differs:
 
 ```bash
 export ASC_META_DIR="store-listings/apple-app-store"          # where metadata.md + i18n/*.md live
@@ -100,6 +108,15 @@ export ASC_SCREENSHOT_GLOBS='ios=APP_IPHONE_67:*.png;APP_IPAD_PRO_3GEN_129:*.png
 when the project's screenshot filenames differ from the defaults
 (`ios-iphone-pro-max_*.png`, `ios-ipad-pro-13_*.png`).
 
+Preview videos are matched by device name (`*iphone*`, `*ipad*`, `*macos*`,
+`*tvos*`; `.mp4`, `.mov` or `.m4v`), up to three per device in filename order.
+
+```bash
+export ASC_VIDEO_DIR="$PWD/path/to/videos/{locale}"    # {locale} is optional
+export ASC_PREVIEW_GLOBS='ios=IPHONE_67:*promo*.mp4'   # same syntax as the screenshot globs
+export ASC_PREVIEW_FRAME="00:00:21:00"                 # poster frame; unset keeps Apple's
+```
+
 ---
 
 ### Step 5 — Verify auth before pushing
@@ -107,7 +124,7 @@ when the project's screenshot filenames differ from the defaults
 **Always run this first:**
 
 ```bash
-cd /Users/ace/Projects/mobile/clocks-in-motion
+cd <project root>
 source .env.asc && ~/.claude/skills/app-store-connect/push-metadata.sh --check
 ```
 
@@ -118,13 +135,13 @@ It also prints the locales it discovered.
 ```
 ── Environment variables ──
   ✓ ASC_KEY_ID = TS9Y7X…
-  ✓ ASC_ISSUER_ID = 69a6de…
+  ✓ ASC_ISSUER_ID = 000000…
   ✓ ASC_PRIVATE_KEY_PATH = /Users…
-  ✓ ASC_APP_ID = 1493995311
+  ✓ ASC_APP_ID = 1234567890
 ── Private key file ──   ✓ … exists and looks valid
 ── JWT token ──         ✓ Token generated (eyJhbGciOiJFUzI1NiIsI…)
-── Live API call ──     ✓ Auth OK — N app(s) visible: … Clocks in Motion (id=1493995311, …)
-── App ID check ──      ✓ ASC_APP_ID (1493995311) is visible
+── Live API call ──     ✓ Auth OK — N app(s) visible: … Your App (id=1234567890, …)
+── App ID check ──      ✓ ASC_APP_ID (1234567890) is visible
 ✓ Auth check passed. You're ready to push metadata.
 ```
 
@@ -135,7 +152,7 @@ It also prints the locales it discovered.
 Run from the project root; `source .env.asc` first so credentials are in the env.
 
 ```bash
-cd /Users/ace/Projects/mobile/clocks-in-motion
+cd <project root>
 source .env.asc
 
 SH=~/.claude/skills/app-store-connect/push-metadata.sh
@@ -148,7 +165,7 @@ $SH ios                     # one platform, all locales
 $SH tvos ja                 # one platform, one locale
 
 $SH tvos --screenshots      # text + screenshots in one go
-$SH appinfo                 # ONLY the shared subtitle + privacy (all locales)
+$SH appinfo                 # ONLY the shared name, subtitle and privacy (all locales)
 $SH appinfo de              # ONLY shared fields, one locale
 
 # Screenshots only (replace; each locale gets its OWN captioned images):
@@ -194,6 +211,7 @@ or automatically after any text push):
 
 | MD heading | API field |
 |---|---|
+| `### Name` | `name` |
 | `### Subtitle` | `subtitle` |
 | `### Privacy Policy Text` | `privacyPolicyText` |
 
@@ -202,12 +220,12 @@ Captions are baked into each image, so every language has its own files. The pus
 **replaces** (deletes then re-uploads) and sets display order by filename.
 
 **App previews (video)** — per platform → `appPreviewSets`/`appPreviews` (reserve →
-chunk-upload → commit, exactly like screenshots). Videos are **locale-agnostic** (no
-captions), so the same per-device file from `store-listings/assets/video/` is uploaded
-to **every** locale. `previewType`: `IPHONE_67`, `IPAD_PRO_3GEN_129`, `DESKTOP`,
-`APPLE_TV` (no `APP_` prefix, unlike screenshot display types). Requires an **editable
-version** (there was none when this was added — 3.1.0 is live), so it's implemented but
-awaits a new version to run against.
+chunk-upload → commit, like screenshots). Files are matched by device name (see Step 4b).
+With a `{locale}` folder, a locale without its own videos gets the English ones; with a
+shared folder, every locale gets the same files. The push **replaces** each device's set.
+With `ASC_PREVIEW_FRAME` set, it waits for Apple to process the video and then sets the
+poster frame. `previewType`: `IPHONE_67`, `IPAD_PRO_3GEN_129`, `DESKTOP`, `APPLE_TV` (no
+`APP_` prefix, unlike screenshot display types). Requires an **editable version**.
 
 ---
 
@@ -330,7 +348,7 @@ there isn't one, or if the AppInfo is locked.
 **Platform → MD section:** `ios`→`## iOS & iPadOS`, `macos`→`## macOS`, `tvos`→`## tvOS`.
 
 **Source files:** `en` → `store-listings/apple-app-store/metadata.md`; others →
-`store-listings/apple-app-store/i18n/<locale>.md`. Subtitle + privacy come from the
+`store-listings/apple-app-store/i18n/<locale>.md`. Name, subtitle and privacy come from the
 `## Common` section of each file.
 
 **Locale codes** (local → ASC) are **discovered at runtime**, not fixed. The script

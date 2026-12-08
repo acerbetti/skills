@@ -20,6 +20,11 @@ script never touches tracks, versions, or the AAB.
 Required env var:
   PLAY_SERVICE_ACCOUNT_JSON   path to the Google service-account JSON key
 
+Optional:
+  PLAY_PACKAGE_NAME           package to push to (default: the project's applicationId)
+  PLAY_META_DIR               listing folder (default: store-listings/google-play)
+  PLAY_SCREENSHOT_TEMPLATE    screenshot folder containing {sdir}
+
 Deps:  google-api-python-client google-auth   (install into the skill venv)
 """
 
@@ -34,17 +39,46 @@ from googleapiclient.errors import HttpError
 # Config
 # ---------------------------------------------------------------------------
 
-PACKAGE = "com.caplaz.clock"
+def _detect_package() -> str:
+    """The app's package name: PLAY_PACKAGE_NAME, or the one applicationId in the
+    project's Gradle files. Never a default, so one app cannot receive another's
+    listing."""
+    explicit = os.environ.get("PLAY_PACKAGE_NAME", "").strip()
+    if explicit:
+        return explicit
+    found = set()
+    for depth in ("", "*", os.path.join("*", "*")):
+        for name in ("build.gradle", "build.gradle.kts"):
+            for path in glob.glob(os.path.join(os.getcwd(), depth, name)):
+                text = open(path, encoding="utf-8", errors="ignore").read()
+                found.update(re.findall(r"""(?m)^\s*applicationId\s*=?\s*["']([\w.]+)["']""", text))
+    return found.pop() if len(found) == 1 else ""
+
+
+PACKAGE = _detect_package()
 SCOPES  = ["https://www.googleapis.com/auth/androidpublisher"]
 
 META_DIR = os.environ.get(
     "PLAY_META_DIR",
     os.path.join(os.getcwd(), "store-listings", "google-play"),
 )
-# Screenshots come from the Android pipeline output (app-source artwork), per locale.
-SCREENSHOT_TEMPLATE = os.environ.get(
-    "PLAY_SCREENSHOT_TEMPLATE",
-    os.path.join(os.getcwd(), "android-native", "screenshots", "captioned", "{sdir}"),
+# Screenshots per locale. Override with PLAY_SCREENSHOT_TEMPLATE; otherwise the
+# first of these layouts that exists wins.
+def _first_layout(*parts_list) -> str:
+    paths = [os.path.join(os.getcwd(), *parts) for parts in parts_list]
+    for path in paths[:-1]:
+        if os.path.isdir(path.split("{sdir}")[0]):
+            return path
+    # The last layout is a fallback: take it only if it really is one folder per
+    # language, not (say) one per platform.
+    root = paths[-1].split("{sdir}")[0]
+    has_languages = os.path.isdir(os.path.join(root, "en")) or not os.path.isdir(root)
+    return paths[-1] if has_languages else paths[0]
+
+
+SCREENSHOT_TEMPLATE = os.environ.get("PLAY_SCREENSHOT_TEMPLATE") or _first_layout(
+    ("android-native", "screenshots", "captioned", "{sdir}"),
+    ("store-listings", "google-play", "screenshots", "{sdir}"),
 )
 
 # ---------------------------------------------------------------------------
@@ -174,7 +208,7 @@ def _discover_locales(svc=None, edit_id=None) -> list:
         i18n_dir = os.path.join(meta_dir, "i18n")
         if os.path.isdir(i18n_dir):
             for name in os.listdir(i18n_dir):
-                if name.endswith(".md"):
+                if name.endswith(".md") and not name.startswith(("_", ".")):
                     found.add(name[:-3])
 
     try:
@@ -183,7 +217,7 @@ def _discover_locales(svc=None, edit_id=None) -> list:
         shots_root = ""
     if shots_root and os.path.isdir(shots_root):
         for name in os.listdir(shots_root):
-            if os.path.isdir(os.path.join(shots_root, name)):
+            if not name.startswith(("_", ".")) and os.path.isdir(os.path.join(shots_root, name)):
                 found.add(name)
 
     if not found:
@@ -398,6 +432,9 @@ def main():
     if not args or args[0] in ("-h", "--help"):
         print(__doc__)
         return
+    if not PACKAGE:
+        sys.exit("✗ No single applicationId found in the Gradle files. Set PLAY_PACKAGE_NAME.")
+    print(f"Package: {PACKAGE}")
     if args[0] == "--check":
         check()
         return

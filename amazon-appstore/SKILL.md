@@ -65,7 +65,7 @@ publish" hold), treat it with more caution than the Play skill.
 
 3. **Verify (read-only):**
    ```bash
-   cd /Users/ace/Projects/mobile/clocks-in-motion
+   cd /path/to/your-app
    source .env.asc && ~/.claude/skills/amazon-appstore/push-amazon.sh --check
    ```
    Confirms the LWA token works and the app is reachable, and reports whether an
@@ -80,7 +80,7 @@ publish" hold), treat it with more caution than the Play skill.
 ## Usage
 
 ```bash
-cd /Users/ace/Projects/mobile/clocks-in-motion
+cd /path/to/your-app
 source .env.asc
 SH=~/.claude/skills/amazon-appstore/push-amazon.sh
 
@@ -134,7 +134,7 @@ capture is auto-excluded in `_screenshot_files` — the Amazon build has no Goog
 
 **Promo video** (`video` / `all`) → the `videos` asset set of **every** locale. The
 video has no captions, so one file serves all languages:
-`store-listings/assets/video/clocks-in-motion-amazon-appstore-draft.mp4` (via
+`store-listings/assets/video/<app>-amazon-appstore.mp4` (via
 `VIDEO_DIR`/`VIDEO_FILE`). Uploaded as `video/mp4`; the returned object is just an
 `id` (no thumbnail required). Verified live.
 

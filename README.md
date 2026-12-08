@@ -16,7 +16,7 @@ Pushes metadata and assets to **Apple App Store Connect** (iOS, macOS, tvOS) via
 
 - Localized text: description, keywords, promotional text, what's new, subtitle, privacy policy
 - Localized screenshots (per-locale captioned PNGs)
-- App preview videos (locale-agnostic; same file per device to every locale)
+- App preview videos (up to 3 per device, with an optional poster frame; per locale, falling back to `en`)
 - Any number of locales, across all 3 Apple platforms under a single App ID
 
 **Auth:** JWT signed with an App Store Connect API key (`.p8`).  
@@ -31,6 +31,7 @@ Pushes the store listing to **Google Play** via `androidpublisher` v3.
 - Phone, 10-inch tablet, and TV screenshots
 - Icon, feature graphic, TV banner
 
+**Package:** `PLAY_PACKAGE_NAME`, or the `applicationId` in your Gradle files.  
 **Auth:** service-account JSON → OAuth2.  
 **Deps:** venv with `google-api-python-client`, `google-auth`.
 
@@ -81,8 +82,10 @@ Each skill looks for:
 
 - `store-listings/<store>/metadata.md` — the primary language (`en-US`)
 - `store-listings/<store>/i18n/<locale>.md` — one file per additional language
-- `android-native/screenshots/captioned/<locale>/` (Play, Amazon) or
-  `apple-native/screenshots/captioned/<locale>/` (Apple) — screenshots per language
+- screenshots per language, in `android-native/screenshots/captioned/<locale>/` (Play,
+  Amazon) or `apple-native/screenshots/captioned/<locale>/` (Apple). Play and App Store
+  Connect also look in `store-listings/google-play/screenshots/<locale>/` and
+  `store-listings/apple-app-store/screenshots/<locale>/`
 
 The `<locale>` in the file name is the **local code** (`en`, `it`, `ja`, `zh-Hans`).
 Each skill maps that to the store's own language code (`en-US`, `it-IT`, `ja-JP`,
